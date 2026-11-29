@@ -134,6 +134,78 @@ class SkillAuditCliTest(unittest.TestCase):
         self.assertIn("无法读取", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_mixed_encoding_claude_log_requires_explicit_partial_mode(self) -> None:
+        self.add_skill("research")
+        self.add_skill("中文技能")
+        claude = self.workspace / "private-name.log"
+        payload = (
+            b"\xef\xbb\xbf" + f"{epoch(10)}\tSkill\tresearch\r\n".encode()
+            + f"{epoch(10)}\tSkill\t".encode() + b"research\xff\n"
+            + b"malformed row\n"
+            + f"{epoch(11)}\tSkill\t中文技能\n".encode()
+        )
+        claude.write_bytes(payload)
+        strict = self.invoke("--claude-log", str(claude), "--format", "json")
+        self.assertEqual(strict.returncode, 2, strict.stderr)
+        self.assertEqual(strict.stdout, "")
+
+        result = self.invoke("--claude-log", str(claude), "--allow-partial-claude-log",
+                             "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["observed_calls"], 2)
+        self.assertEqual(data["invalid_rows"], 2)
+        self.assertEqual(data["invalid_encoding_rows"], 1)
+        self.assertFalse(data["coverage_verified"])
+        self.assertEqual(data["executors"]["Claude"]["status"], "log_partial")
+        self.assertTrue(all(row["next_step"] == "先补齐跨执行器证据" for row in data["skills"]))
+        self.assertNotIn(str(self.workspace), result.stdout)
+        self.assertEqual(claude.read_bytes(), payload)
+
+    def test_partial_log_without_valid_rows_explicitly_reports_incomplete_coverage(self) -> None:
+        self.add_skill("protection")
+        claude = self.workspace / "damaged.log"
+        claude.write_bytes(b"\xff\n\xfe\n")
+        result = self.invoke("--claude-log", str(claude), "--allow-partial-claude-log",
+                             "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["executors"]["Claude"]["status"], "log_partial")
+        self.assertEqual(data["invalid_encoding_rows"], 2)
+        self.assertEqual(data["skills"][0]["next_step"], "先补齐跨执行器证据")
+        self.assertFalse(data["coverage_verified"])
+        markdown = self.invoke("--claude-log", str(claude), "--allow-partial-claude-log")
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertIn("部分可读", markdown.stdout)
+        self.assertIn("编码损坏行：2", markdown.stdout)
+        self.assertNotIn("damaged.log", markdown.stdout)
+
+    def test_partial_mode_keeps_clean_log_counts_and_missing_paths_strict(self) -> None:
+        self.add_skill("research")
+        claude = self.workspace / "clean.log"
+        claude.write_text(f"{epoch(10)}\tSkill\tresearch\n", encoding="utf-8")
+        result = self.invoke("--claude-log", str(claude), "--allow-partial-claude-log",
+                             "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["observed_calls"], 1)
+        self.assertEqual(data["invalid_encoding_rows"], 0)
+        self.assertEqual(data["executors"]["Claude"]["status"], "log_supplied")
+        missing = self.invoke("--claude-log", str(self.workspace / "missing.log"),
+                              "--allow-partial-claude-log")
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(missing.stdout, "")
+
+    def test_partial_claude_mode_does_not_relax_csv_decoding(self) -> None:
+        self.add_skill("research")
+        other = self.workspace / "other.csv"
+        other.write_bytes(b"timestamp,executor,skill\n2026-11-11T12:00:00Z,Codex,\xff\n")
+        result = self.invoke("--event-csv", str(other), "--allow-partial-claude-log",
+                             "--format", "json")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("CSV", result.stderr)
+
     def test_skills_installed_as_directory_symlinks_are_inventoried(self) -> None:
         """Linked installations must not disappear from a user's Skill inventory."""
         original = self.workspace / "shared" / "linked-tool"
