@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.2 — Unreleased
+
+- Added explicit `--allow-partial-claude-log` support for malformed UTF-8 Claude TSV rows: keep valid observations and disclose encoding damage and partial coverage.
+- Preserved strict decoding by default; missing files, read errors and CSV encoding errors remain fail-closed.
+- Expanded synthetic CLI regression tests from six to ten. No log repair, automatic collection, network upload or installer changes.
+
 ## v0.0.1 — 2026-11-12
 
 First formal tagged release of the existing `claude-skill-audit` repository.
