@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.0.2 — Unreleased
+## v0.0.2 — 2026-12-01
 
 - Added explicit `--allow-partial-claude-log` support for malformed UTF-8 Claude TSV rows: keep valid observations and disclose encoding damage and partial coverage.
 - Preserved strict decoding by default; missing files, read errors and CSV encoding errors remain fail-closed.

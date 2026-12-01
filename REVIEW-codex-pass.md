@@ -25,4 +25,13 @@
 
 ## Release gate
 
-Require: all six tests pass; sample CLI works from the committed/exported tree; original `opensource-preflight.sh` returns 0; the release tag and GitHub Release are verified separately. If any check fails, do not publish.
+For v0.0.1: all six tests pass; sample CLI works from the committed/exported tree; the original privacy preflight returns 0; the release tag and GitHub Release are verified separately.
+
+## v0.0.2 independent review — 2026-12-01
+
+Reviewer: Codex, static read-only review of the supplied public-intended diff and CLI source for `4168b080c27487c49eca6af08da383124698398a` against `efd1e8e3bbdcdaa723ca32f0091aac63ae7dcb40`. The reviewer did not execute tests or inspect unprovided files.
+
+- Blockers: none identified. Explicit opt-in decoding skips whole damaged rows, strict decoding remains the default, CSV decoding is unchanged, partial observations cannot establish full coverage, and the change adds no writes or network access.
+- Nonblocking warnings: tests do not directly exercise truncated multibyte sequences at EOF, decoder-buffer boundaries, or actual mid-read I/O failures. Ordinary format-invalid rows retain preexisting reporting semantics; real Skill names still require review before sharing.
+- Local validation (separate from the review): Python 3.11.4, ten synthetic CLI tests passed and the documented sample reported two Skills, three recorded calls, Gemini unknown, coverage unverified. Release notes identify the tested candidate and remaining limitations.
+- Final gate: verify the committed source, privacy preflight, actual public tag and release, and a fresh download of the tagged archive. Do not claim tagged-archive success until executed.

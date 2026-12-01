@@ -16,6 +16,6 @@ No change to the default strict mode, existing installer, or guided Skill behavi
 
 ## Validation
 
-The implementation candidate passed ten isolated CLI tests, including strict/default behavior, partial UTF-8 observations, missing files, CSV encoding errors and unchanged input. Final release verification is required against the tagged archive.
+On Python 3.11.4, candidate `4168b080c27487c49eca6af08da383124698398a` passed ten isolated CLI tests and the synthetic first-success demo. An independent static review of that candidate's diff and CLI source found no new blockers. Python 3.9 runtime and actual mid-read I/O failures were not independently tested. Final release verification is required against the tagged archive.
 
 See [CHANGELOG.md](CHANGELOG.md) and [cli/README.md](cli/README.md).
