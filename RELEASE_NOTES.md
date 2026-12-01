@@ -1,20 +1,21 @@
-# v0.0.1 — Read-only cross-executor Skill Audit
-
-First formal tagged release of the existing Claude Skill Audit repository.
+# v0.0.2 — Audit partially malformed Claude logs
 
 ## Highlights
 
-- Keep the original guided inventory, usage heat, rule–execution-gap, trigger-conflict and outdated-pattern workflow.
-- Add a Python 3.9+ standard-library-only CLI for local Skill inventory and **recorded** calls across explicitly supplied Claude TSV and generic executor CSV events.
-- Make missing executor logs `unknown`, not invented zeros; a log being present never proves full-window coverage.
-- Ship synthetic examples, six CLI tests, an AI prompt, an A/B task-effectiveness template and bilingual documentation.
+- Add an explicit `--allow-partial-claude-log` option to the offline CLI. It skips physical Claude TSV rows that cannot be decoded as UTF-8, retains valid observations, and reports the encoding-damaged row count.
+- Keep strict decoding as the default. Missing files, read errors, and malformed CSV encoding still fail rather than silently reporting complete results.
+- Report `log_partial` for encoding-damaged Claude logs in opt-in mode; distinguish incomplete observation from real zero usage. Ordinary malformed-format rows remain reported via `invalid_rows`.
 
-## Behavior change / migration
+## First success
 
-The guided `SKILL.md` now returns read-only findings by default rather than automatically writing a dated report into the user's configuration directory. If you previously depended on automatic baseline files, explicitly ask your assistant to save the report to a chosen location after reviewing it.
+Follow [install.md](install.md) for a no-install synthetic demo. For an explicitly supplied Claude TSV file that fails strict decoding, rerun the same audit with `--allow-partial-claude-log`. A successful partial report is not proof of complete coverage.
 
-## Privacy and limitations
+## Compatibility and privacy
 
-No network upload, automatic log collection, install hook, account operation, deletion or settings change. Published examples are synthetic; share any real report only after reviewing Skill names and content for sensitive details. Python 3.9 compatibility is a supported syntax target; local test evidence in this release was on Python 3.12.14.
+No change to the default strict mode, existing installer, or guided Skill behavior. The CLI remains read-only, offline, and standard-library-only; it does not repair or upload logs. Synthetic examples avoid author data. Review real reports before sharing them.
 
-See [CHANGELOG.md](CHANGELOG.md) and [install.md](install.md).
+## Validation
+
+On Python 3.11.4, candidate `4168b080c27487c49eca6af08da383124698398a` passed ten isolated CLI tests and the synthetic first-success demo. An independent static review of that candidate's diff and CLI source found no new blockers. Python 3.9 runtime and actual mid-read I/O failures were not independently tested. Final release verification is required against the tagged archive.
+
+See [CHANGELOG.md](CHANGELOG.md) and [cli/README.md](cli/README.md).

@@ -50,6 +50,8 @@ python3 skill_audit.py \
 
 > `~/.claude/skill-usage.log` 是一种**自定义 Hook 日志约定**，并非 Claude 默认自带文件。若文件不存在，不要强行指定；先检查自己使用了什么采集方式。这个工具不会安装 Hook、修改 Claude/Codex 配置或产生新后台任务。
 
+如果现有 Claude TSV 日志含有少量无法解码的行，默认仍报错退出。仅当你接受**部分观测**时，才显式加 `--allow-partial-claude-log`。损坏行整行跳过，不替换乱码、不修改日志、不恢复丢失数据；JSON 新增 `invalid_encoding_rows`（已包含在 `invalid_rows` 中），存在编码损坏时 Claude 状态为 `log_partial`，Markdown 明示部分可读，所有 Skill 的建议先补齐证据。即使统计为 0 也不能视作实际没有调用。该选项只适用于 Claude TSV；缺失文件、读取错误和 CSV 编码错误仍严格失败。
+
 也可以通过 JSON 获取结构化结果（供你自己的看板进一步加工）：
 
 ```bash

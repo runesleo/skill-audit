@@ -85,10 +85,17 @@ def scan_skills(roots: list[str], as_of: datetime) -> tuple[dict[str, int | None
     return inventory, sorted(set(duplicates))
 
 
-def claude_events(path: Path, invalid: Counter[str]) -> Iterator[tuple[datetime, str, str]]:
+def claude_events(path: Path, invalid: Counter[str], allow_partial: bool = False) -> Iterator[tuple[datetime, str, str]]:
     try:
-        with path.open("r", encoding="utf-8-sig") as handle:
+        # Surrogateescape preserves undecodable bytes without guessing text.
+        # Explicit partial mode discards the entire damaged line before parsing.
+        errors = "surrogateescape" if allow_partial else "strict"
+        with path.open("r", encoding="utf-8-sig", errors=errors) as handle:
             for line in handle:
+                if allow_partial and any("\udc80" <= char <= "\udcff" for char in line):
+                    invalid["rows"] += 1
+                    invalid["encoding_rows"] += 1
+                    continue
                 if not line.strip():
                     continue
                 fields = line.rstrip("\r\n").split("\t")
@@ -101,8 +108,10 @@ def claude_events(path: Path, invalid: Counter[str]) -> Iterator[tuple[datetime,
                     invalid["rows"] += 1
                     continue
                 yield timestamp, "Claude", fields[2].strip()
-    except (OSError, UnicodeError) as error:
-        raise InputError("无法读取 Claude 日志：权限或编码错误") from error
+    except UnicodeError as error:
+        raise InputError("Claude 日志编码错误；如接受仅统计可读记录，请显式使用 --allow-partial-claude-log") from error
+    except OSError as error:
+        raise InputError("无法读取 Claude 日志：权限或读取错误") from error
 
 
 def csv_events(path: Path, invalid: Counter[str]) -> Iterator[tuple[datetime, str, str]]:
@@ -154,7 +163,7 @@ def audit(args: argparse.Namespace) -> dict:
         logs.append(("csv", readable_file(value)))
 
     for kind, path in logs:
-        source = claude_events(path, invalid) if kind == "claude" else csv_events(path, invalid)
+        source = claude_events(path, invalid, args.allow_partial_claude_log) if kind == "claude" else csv_events(path, invalid)
         for timestamp, executor, skill in source:
             observed_executors.add(executor)
             if not start <= timestamp <= now:
@@ -167,9 +176,12 @@ def audit(args: argparse.Namespace) -> dict:
 
     expected_executors = sorted(set(args.expect_executor) | observed_executors)
     unknown_executors = set(expected_executors) - observed_executors
+    partial_executors = {"Claude"} if invalid["encoding_rows"] else set()
     executors = {
         name: {
-            "status": "log_supplied" if name in observed_executors else "unknown",
+            "status": "log_partial" if name in partial_executors else (
+                "log_supplied" if name in observed_executors else "unknown"
+            ),
             "observed_calls": executor_totals[name] if name in observed_executors else None,
         }
         for name in expected_executors
@@ -185,7 +197,7 @@ def audit(args: argparse.Namespace) -> dict:
                 for executor in expected_executors
             },
             "age_days": inventory[name],
-            "next_step": assess(total, inventory[name], bool(unknown_executors)),
+            "next_step": assess(total, inventory[name], bool(unknown_executors or partial_executors)),
         })
     rows.sort(key=lambda entry: (-entry["observed_calls"], entry["name"].casefold()))
     return {
@@ -197,11 +209,16 @@ def audit(args: argparse.Namespace) -> dict:
         "executors": executors,
         "skills": rows,
         "invalid_rows": invalid["rows"],
+        **({"invalid_encoding_rows": invalid["encoding_rows"]} if args.allow_partial_claude_log else {}),
         "unmatched_events": unmatched,
         "duplicate_skill_names": duplicates,
         "limitations": [
             "日志调用次数仅为已记录事件，不等于真实调用次数；缺日志更不等于零调用。",
             "日志存在也无法证明 Hook 在整个窗口持续运行。",
+            *(
+                ["Claude 日志部分可读：编码损坏的行已整行跳过；计数仅为已记录的下限，不能据此判定低频或未使用。"]
+                if partial_executors else []
+            ),
             "Skill 的效果、漏触发及保留价值需要真实任务 A/B 对照，不能由调用量推断。",
             "低频安全防护 Skill 不能因为零观测就直接删除。",
         ],
@@ -228,7 +245,11 @@ def format_markdown(data: dict) -> str:
     ]
     if executors:
         for name, item in executors.items():
-            state = "已提供日志（不保证全时段完整）" if item["status"] == "log_supplied" else "未知（未提供可用日志）"
+            state = {
+                "log_supplied": "已提供日志（不保证全时段完整）",
+                "log_partial": "部分可读（损坏行已跳过，仅为观测下限）",
+                "unknown": "未知（未提供可用日志）",
+            }[item["status"]]
             lines.append(f"- {escape_markdown(name)}：{state}")
     else:
         lines.append("- 未提供日志或预期执行器；所有调用统计均不可判定。")
@@ -244,6 +265,8 @@ def format_markdown(data: dict) -> str:
         f"- 无效日志行：{data['invalid_rows']}；未匹配安装 Skill 的窗口内事件：{data['unmatched_events']}",
         "- 同名 Skill 路径冲突：" + ("、".join(escape_markdown(name) for name in data["duplicate_skill_names"]) if data["duplicate_skill_names"] else "未发现"),
     ])
+    if "invalid_encoding_rows" in data:
+        lines.append(f"- Claude 编码损坏行：{data['invalid_encoding_rows']}；不恢复、不猜测原始记录。")
     lines.extend("- " + limitation for limitation in data["limitations"])
     lines.extend([
         "", "## 30 分钟人工复盘", "",
@@ -260,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="只读审计 SKILL.md 与调用日志；零观测 ≠ 零使用。")
     parser.add_argument("--skills-root", action="append", required=True, metavar="DIR", help="包含子目录 SKILL.md 的根目录，可重复")
     parser.add_argument("--claude-log", action="append", default=[], metavar="PATH", help="Claude Hook TSV：timestamp<TAB>event<TAB>skill")
+    parser.add_argument("--allow-partial-claude-log", action="store_true",
+                        help="仅对 Claude TSV：跳过编码损坏行，明确标记不完整观测（默认严格报错）")
     parser.add_argument("--event-csv", action="append", default=[], metavar="PATH", help="跨执行器 CSV：timestamp,executor,skill")
     parser.add_argument("--expect-executor", action="append", default=[], metavar="NAME", help="本应覆盖的执行器，可重复；缺日志为未知")
     parser.add_argument("--days", type=int, default=30, metavar="N", help="观察窗口（默认 30 天）")
