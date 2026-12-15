@@ -15,9 +15,11 @@ Formerly the `claude-skill-audit` repository; renamed on 2026-11-27. Existing lo
 - **Zero-observation review** — potential unused Skills, checked against hook bindings and rule references before any decision
 - **Rule–execution gap** — mandatory Skill triggers with no supporting execution evidence; these are **investigation candidates**, not proven failures
 - **Conflict diagnostics** — overlapping trigger wording and obsolete patterns for human review
+- **Orphan references** — explicit hook/config Skill names that are absent from the scanned Skill directory (`--skill-ref`; only when you supply the CSV)
+- **Baseline diff** — optional local snapshot compare (`--baseline`) that highlights inventory and observed-call changes since the last audit; writes a snapshot only with explicit `--write-baseline`
 - **Cross-executor companion CLI** — local, offline counts for Claude and other event sources, with explicit `unknown` coverage and a Skill ON/OFF comparison template
 
-Nothing is installed, deleted, moved, or reconfigured by the CLI. No automated cleanup is performed. The AI-guided `SKILL.md` process also defaults to read-only review; any changes require your approval.
+Nothing is installed, deleted, moved, or reconfigured by the CLI unless you explicitly ask to write a local baseline snapshot (`--write-baseline`) or HTML dashboard (`--html-report`). No automated cleanup is performed. The AI-guided `SKILL.md` process also defaults to read-only review; any changes require your approval.
 
 ## How it works
 
@@ -88,7 +90,7 @@ python3 cli/skill_audit.py --skills-root cli/examples/skills \
 
 ## Privacy and known limitations (v0.0.1)
 
-- This CLI reads only explicitly provided local Skill directory metadata and event files. It does **not** read or execute Skill bodies, write files, install hooks, connect to X or contact any service.
+- This CLI reads only explicitly provided local Skill directory metadata and event files. It does **not** read or execute Skill bodies, install hooks, connect to X or contact any service. The default run stays read-only; optional writes are a local HTML dashboard (`--html-report`) and/or a local baseline snapshot (`--write-baseline`).
 - Skill folder names can themselves be private. Review any report before sharing. All committed fixtures are synthetic.
 - Inventory is one Skill-directory level below each root; duplicate names across roots cannot be reliably attributed to distinct log events.
 - Only supplied log rows can be counted. Log files may be incomplete, missing or misformatted; the CLI never claims complete coverage. Rule–execution gaps, trigger conflicts and stale patterns still require the guided `SKILL.md` review.
@@ -110,13 +112,13 @@ The horizontal scanning logic (dead candidate detection, conflict diagnostics, e
 ## Roadmap
 
 **Detection**
-- [ ] Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory
+- [x] Orphan reference detection — hook/config CSV references a Skill that no longer exists in the configured Skill directory (`--skill-ref`)
 - [ ] Cross-machine audit — reconcile local Mac with remote VPS skill state
-- [ ] Baseline diff — highlight what changed since the last audit
+- [x] Baseline diff — highlight what changed since the last audit (`--baseline` / optional `--write-baseline`)
 - [x] Offline, cross-executor event import (explicitly provided CSV, not automatic instrumentation)
 
 **Reporting**
-- [ ] HTML dashboard with trend visualization over time
+- [x] HTML dashboard with trend visualization over time (`--html-report`, optional `--html-history`)
 - [ ] Export to Obsidian Daily Note format
 - [ ] Slack / Discord webhook for scheduled audits
 

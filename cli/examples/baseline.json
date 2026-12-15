@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "as_of_utc": "2026-10-12T00:00:00Z",
+  "window_days": 30,
+  "skills": [
+    {
+      "name": "incident-response",
+      "observed_calls": 0
+    },
+    {
+      "name": "research",
+      "observed_calls": 1
+    },
+    {
+      "name": "retired-helper",
+      "observed_calls": 2
+    }
+  ]
+}

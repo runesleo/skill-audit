@@ -58,6 +58,22 @@ python3 skill_audit.py \
 python3 skill_audit.py --skills-root examples/skills --event-csv examples/events.csv --format json
 ```
 
+需要本地 HTML 看板时，显式指定输出路径（**省略则完全不写文件**）。可选把先前保存的 JSON 审计快照传给 `--html-history`（可重复）以绘制跨次趋势；没有历史时仍生成单次热度条形图：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --expect-executor Claude \
+  --expect-executor Codex \
+  --expect-executor Gemini \
+  --as-of 2026-11-12T00:00:00Z \
+  --html-report /tmp/skill-audit-dashboard.html
+```
+
+HTML 报告会转义 Skill 名称、不嵌入本地日志路径，并重复强调：零观测 ≠ 真实零调用；`coverage_verified` 仍为 false。
+
 ## 多 AI 执行器：统一事件格式
 
 把各执行器**已有、合法可读**的调用记录整理成一个 UTF-8 CSV（不要求一定是 Claude）：
@@ -76,6 +92,59 @@ timestamp,executor,skill
 
 脚本只计数给定窗口内、能对应到所扫描 Skill 的事件；会统计未匹配事件、格式损坏行以及重复 Skill 目录名，帮助你识别采集缺口。**提供日志 ≠ 证明 Hook 连续运行**，因此报告里的 `coverage_verified` 始终是 `false`。
 
+## 孤儿引用（Hook / 配置）
+
+当 Hook 或配置仍指向已删除/未安装的 Skill 时，可把**已整理好的引用清单**显式传给 CLI（不做全盘配置扫描、不执行命令）：
+
+```csv
+kind,skill
+hook,research
+hook,retired-responder
+config,incident-response
+```
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --skill-ref examples/skill-refs.csv \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+- `kind` 仅接受 `hook` 或 `config`（大小写不敏感）；其他取值记入无效行。
+- `skill` 为安装目录名，需能对应到 `--skills-root` 下的 Skill。
+- 仅当提供了 `--skill-ref` 时才输出 `orphan_references`；未提供不等于“已确认无孤儿引用”。
+- 报告只列缺失目标，不自动改 Hook/配置，也不据此删除 Skill。
+
+## 相对上次基线的变化
+
+审计默认仍是只读的。若你想对照上一次结果，把**自己保存的**本地基线 JSON 显式传给 CLI：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+仅在你明确要求时才写入新快照（不会默认落盘）：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --write-baseline /tmp/skill-audit-baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+- 基线字段仅含 `schema_version`、`as_of_utc`、`window_days` 与各 Skill 的 `observed_calls`；不写入日志路径或 Skill 正文。
+- 未提供 `--baseline` 时不做对比，也不等于“已确认相对上期无变化”。
+- 可选写文件的开关是 `--write-baseline`（基线快照）与 `--html-report`（HTML 看板）；省略它们时 CLI 不创建、不修改任何文件。
+- 窗口天数不一致时会标记 `window_mismatch`，增减仅作参考。
+
 ## 看报告时别踩这 4 个坑
 
 1. **调用次数是观测值，不是全平台真实总数**。尤其不要把单个 Claude Hook 的计数当成 Codex 或其他 Agent 的总使用量。
@@ -87,8 +156,8 @@ timestamp,executor,skill
 
 ## 隐私与安全
 
-- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。
-- 默认将 Markdown 报告打印到终端，日志路径和原始日志行不会写入报告。
+- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。可选写操作仅限显式的 `--write-baseline` 本地快照与 `--html-report` HTML 看板。
+- 默认将 Markdown 报告打印到终端且**不写任何文件**；日志路径和原始日志行不会写入报告。
 - **Skill 目录名称本身可能是敏感信息**。分享输出前请亲自审查或只分享自己的结论，别直接公开私人报告。
 - 对不存在/不可读的显式日志报错并退出，不悄悄把不可读解释成零调用。
 - `SKILL.md` 文件年龄如果操作系统可提供文件创建时间，会作为参考；否则返回未知。文件创建时间也不等于 Skill 实际安装日期。
