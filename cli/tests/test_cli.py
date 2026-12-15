@@ -218,6 +218,93 @@ class SkillAuditCliTest(unittest.TestCase):
         self.assertEqual(data["skills_detected"], 1)
         self.assertEqual(data["skills"][0]["name"], "linked-tool")
 
+    def test_default_audit_does_not_write_html_unless_requested(self) -> None:
+        """Omitting --html-report keeps the CLI read-only with respect to local files."""
+        self.add_skill("research")
+        before = {path.name for path in self.workspace.iterdir()}
+        result = self.invoke("--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = {path.name for path in self.workspace.iterdir()}
+        self.assertEqual(before, after)
+        self.assertNotIn("html-report", result.stdout)
+
+    def test_html_report_writes_escaped_local_dashboard(self) -> None:
+        """Explicit --html-report writes a self-contained dashboard and escapes names."""
+        self.add_skill("task<script>")
+        self.add_skill("research")
+        claude = self.workspace / "claude.log"
+        claude.write_text(
+            f"{epoch(10)}\tSkill\tresearch\n"
+            f"{epoch(11)}\tSkill\tresearch\n",
+            encoding="utf-8",
+        )
+        report = self.workspace / "out" / "audit.html"
+        result = self.invoke(
+            "--claude-log", str(claude),
+            "--expect-executor", "Claude",
+            "--expect-executor", "Codex",
+            "--html-report", str(report),
+            "--format", "json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["observed_calls"], 2)
+        self.assertTrue(report.is_file())
+        content = report.read_text(encoding="utf-8")
+        self.assertIn("<!DOCTYPE html>", content)
+        self.assertIn("Skill Audit", content)
+        self.assertIn("task&lt;script&gt;", content)
+        self.assertNotIn("<script>", content)
+        self.assertIn("调用热度", content)
+        self.assertIn("跨次审计趋势", content)
+        self.assertIn("至少两个", content)
+        self.assertNotIn(str(self.workspace), content)
+        self.assertNotIn("claude.log", content)
+
+    def test_html_history_enables_trend_and_requires_report_flag(self) -> None:
+        """History snapshots feed the trend panel and cannot be used without a write path."""
+        self.add_skill("research")
+        claude = self.workspace / "claude.log"
+        claude.write_text(f"{epoch(10)}\tSkill\tresearch\n", encoding="utf-8")
+        prior = self.workspace / "prior.json"
+        prior.write_text(
+            json.dumps({
+                "as_of_utc": "2026-10-12T00:00:00Z",
+                "observed_calls": 5,
+                "skills": [{"name": "research", "observed_calls": 5}],
+            }),
+            encoding="utf-8",
+        )
+        missing_flag = self.invoke(
+            "--claude-log", str(claude),
+            "--html-history", str(prior),
+        )
+        self.assertNotEqual(missing_flag.returncode, 0)
+        self.assertIn("--html-report", missing_flag.stderr)
+
+        report = self.workspace / "trend.html"
+        result = self.invoke(
+            "--claude-log", str(claude),
+            "--html-report", str(report),
+            "--html-history", str(prior),
+            "--format", "markdown",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = report.read_text(encoding="utf-8")
+        self.assertIn('class="line"', content)
+        self.assertIn("2026-10-12", content)
+        self.assertIn("不等于真实零调用", result.stdout)
+
+    def test_html_history_rejects_invalid_snapshots(self) -> None:
+        self.add_skill("research")
+        bad = self.workspace / "bad.json"
+        bad.write_text('{"observed_calls": 1}', encoding="utf-8")
+        report = self.workspace / "fail.html"
+        result = self.invoke("--html-report", str(report), "--html-history", str(bad))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("历史快照", result.stderr)
+        self.assertFalse(report.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,6 +58,22 @@ python3 skill_audit.py \
 python3 skill_audit.py --skills-root examples/skills --event-csv examples/events.csv --format json
 ```
 
+需要本地 HTML 看板时，显式指定输出路径（**省略则完全不写文件**）。可选把先前保存的 JSON 审计快照传给 `--html-history`（可重复）以绘制跨次趋势；没有历史时仍生成单次热度条形图：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --expect-executor Claude \
+  --expect-executor Codex \
+  --expect-executor Gemini \
+  --as-of 2026-11-12T00:00:00Z \
+  --html-report /tmp/skill-audit-dashboard.html
+```
+
+HTML 报告会转义 Skill 名称、不嵌入本地日志路径，并重复强调：零观测 ≠ 真实零调用；`coverage_verified` 仍为 false。
+
 ## 多 AI 执行器：统一事件格式
 
 把各执行器**已有、合法可读**的调用记录整理成一个 UTF-8 CSV（不要求一定是 Claude）：
@@ -88,7 +104,7 @@ timestamp,executor,skill
 ## 隐私与安全
 
 - 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。
-- 默认将 Markdown 报告打印到终端，日志路径和原始日志行不会写入报告。
+- 默认将 Markdown 报告打印到终端且**不写任何文件**；仅在传入 `--html-report` 时写入本地 HTML 看板。日志路径和原始日志行不会写入报告。
 - **Skill 目录名称本身可能是敏感信息**。分享输出前请亲自审查或只分享自己的结论，别直接公开私人报告。
 - 对不存在/不可读的显式日志报错并退出，不悄悄把不可读解释成零调用。
 - `SKILL.md` 文件年龄如果操作系统可提供文件创建时间，会作为参考；否则返回未知。文件创建时间也不等于 Skill 实际安装日期。

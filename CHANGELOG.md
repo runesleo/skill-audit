@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added opt-in local HTML dashboard via `--html-report PATH`, with optional `--html-history` JSON snapshots for a simple multi-run trend panel. Default audits remain read-only and still print Markdown/JSON to stdout.
+
 ## v0.0.2 — 2026-12-01
 
 - Added explicit `--allow-partial-claude-log` support for malformed UTF-8 Claude TSV rows: keep valid observations and disclose encoding damage and partial coverage.

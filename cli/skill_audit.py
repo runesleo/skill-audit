@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 import json
 import sys
 from collections import Counter, defaultdict
@@ -229,6 +230,283 @@ def escape_markdown(value: str) -> str:
     return value.replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ")
 
 
+def escape_html(value: object) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def load_html_history(paths: list[str]) -> list[dict]:
+    """Load prior JSON audit snapshots for optional trend panels (read-only)."""
+    snapshots: list[dict] = []
+    for value in paths:
+        path = readable_file(value)
+        try:
+            with path.open("r", encoding="utf-8-sig") as handle:
+                payload = json.load(handle)
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise InputError("无法读取 HTML 历史快照：权限、编码或 JSON 错误") from error
+        if not isinstance(payload, dict):
+            raise InputError("HTML 历史快照必须是 JSON 对象")
+        if "as_of_utc" not in payload or "observed_calls" not in payload:
+            raise InputError("HTML 历史快照缺少 as_of_utc 或 observed_calls")
+        if not isinstance(payload.get("skills", []), list):
+            raise InputError("HTML 历史快照的 skills 必须是数组")
+        snapshots.append(payload)
+    return snapshots
+
+
+def _bar_chart_svg(skills: list[dict], width: int = 640) -> str:
+    if not skills:
+        return '<p class="muted">当前窗口未发现可绘制的 Skill。</p>'
+    max_calls = max((int(skill["observed_calls"]) for skill in skills), default=0)
+    row_height = 28
+    label_width = 160
+    chart_width = max(width - label_width - 48, 120)
+    height = max(len(skills) * row_height + 16, 48)
+    parts = [
+        f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="Observed skill call counts">'
+    ]
+    for index, skill in enumerate(skills):
+        y = 8 + index * row_height
+        calls = int(skill["observed_calls"])
+        bar = 0 if max_calls == 0 else int(round((calls / max_calls) * chart_width))
+        name = escape_html(skill["name"])
+        parts.append(
+            f'<text x="0" y="{y + 14}" class="tick">{name}</text>'
+            f'<rect x="{label_width}" y="{y}" width="{max(bar, 2 if calls else 0)}" '
+            f'height="16" rx="3" class="bar"/>'
+            f'<text x="{label_width + bar + 8}" y="{y + 14}" class="tick">{calls}</text>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _trend_svg(points: list[tuple[str, int]], width: int = 640, height: int = 180) -> str:
+    if len(points) < 2:
+        return (
+            '<p class="muted">趋势需要至少两个带 <code>as_of_utc</code> 的 JSON 快照 '
+            '（可用重复的 <code>--html-history</code> 提供）。当前仅展示单次审计。</p>'
+        )
+    values = [value for _, value in points]
+    lo, hi = min(values), max(values)
+    span = max(hi - lo, 1)
+    pad_x, pad_y = 40, 24
+    inner_w = width - pad_x * 2
+    inner_h = height - pad_y * 2
+    coords: list[tuple[float, float]] = []
+    for index, (_, value) in enumerate(points):
+        x = pad_x + (inner_w * index / (len(points) - 1))
+        y = pad_y + inner_h - ((value - lo) / span) * inner_h
+        coords.append((x, y))
+    polyline = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    dots = "".join(
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" class="dot"/>'
+        f'<text x="{x:.1f}" y="{height - 4}" text-anchor="middle" class="tick">'
+        f"{escape_html(label[:10])}</text>"
+        for (x, y), (label, _) in zip(coords, points)
+    )
+    return (
+        f'<svg class="chart trend" viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="Observed calls over audit snapshots">'
+        f'<polyline fill="none" stroke-width="2" class="line" points="{polyline}"/>'
+        f"{dots}</svg>"
+    )
+
+
+def format_html(data: dict, history: list[dict] | None = None) -> str:
+    """Self-contained local HTML dashboard from one audit result (+ optional history)."""
+    executors = data["executors"]
+    skills = data["skills"]
+    status_labels = {
+        "log_supplied": ("已提供日志", "ok"),
+        "log_partial": ("部分可读", "warn"),
+        "unknown": ("未知", "unknown"),
+    }
+    executor_cards = []
+    for name, item in executors.items():
+        label, css = status_labels[item["status"]]
+        calls = item["observed_calls"]
+        calls_text = "未知" if calls is None else str(calls)
+        executor_cards.append(
+            f'<article class="card {css}"><h3>{escape_html(name)}</h3>'
+            f"<p>{escape_html(label)}</p>"
+            f"<p class=\"metric\">已记录调用：{escape_html(calls_text)}</p></article>"
+        )
+    if not executor_cards:
+        executor_cards.append('<p class="muted">未提供日志或预期执行器。</p>')
+
+    names = list(executors)
+    header_cells = "".join(f"<th>{escape_html(name)}</th>" for name in names)
+    body_rows = []
+    for skill in skills:
+        cells = [
+            f"<td>{escape_html(skill['name'])}</td>",
+            f"<td>{escape_html(skill['observed_calls'])}</td>",
+        ]
+        for name in names:
+            value = skill["by_executor"][name]
+            cells.append(f"<td>{'未知' if value is None else escape_html(value)}</td>")
+        cells.append(f"<td>{escape_html(skill['next_step'])}</td>")
+        body_rows.append("<tr>" + "".join(cells) + "</tr>")
+    table_body = "\n".join(body_rows) if body_rows else '<tr><td colspan="99">无 Skill</td></tr>'
+
+    prior = list(history or [])
+    trend_points: list[tuple[str, int]] = [
+        (str(item.get("as_of_utc", "?")), int(item["observed_calls"]))
+        for item in prior
+    ]
+    trend_points.append((str(data["as_of_utc"]), int(data["observed_calls"])))
+
+    limitations = "".join(f"<li>{escape_html(item)}</li>" for item in data["limitations"])
+    duplicates = (
+        "、".join(escape_html(name) for name in data["duplicate_skill_names"])
+        if data["duplicate_skill_names"] else "未发现"
+    )
+    encoding_row = ""
+    if "invalid_encoding_rows" in data:
+        encoding_row = (
+            f"<li>Claude 编码损坏行：{escape_html(data['invalid_encoding_rows'])}；"
+            "不恢复、不猜测原始记录。</li>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Skill Audit · 本地看板</title>
+<style>
+:root {{
+  --bg: #f3efe6;
+  --ink: #1c1917;
+  --muted: #57534e;
+  --accent: #0f766e;
+  --warn: #b45309;
+  --unknown: #78716c;
+  --card: #fffdf8;
+  --line: #d6d3d1;
+  --bar: #0f766e;
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  color: var(--ink);
+  background:
+    radial-gradient(1200px 500px at 10% -10%, #d9f3ef 0%, transparent 55%),
+    linear-gradient(180deg, #efe8d8 0%, var(--bg) 40%, #e7e2d6 100%);
+  line-height: 1.5;
+}}
+main {{ max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 3rem; }}
+h1 {{ font-size: clamp(1.8rem, 4vw, 2.4rem); letter-spacing: -0.02em; margin: 0 0 0.4rem; }}
+h2 {{ margin: 2rem 0 0.75rem; font-size: 1.25rem; }}
+.lede {{ color: var(--muted); max-width: 42rem; }}
+.stats {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}}
+.stat, .card {{
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}}
+.stat strong {{ display: block; font-size: 1.5rem; color: var(--accent); }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; }}
+.card.ok h3 {{ color: var(--accent); }}
+.card.warn h3 {{ color: var(--warn); }}
+.card.unknown h3 {{ color: var(--unknown); }}
+.card h3 {{ margin: 0 0 0.35rem; font-size: 1rem; }}
+.card p {{ margin: 0.2rem 0; color: var(--muted); font-size: 0.95rem; }}
+.metric {{ color: var(--ink) !important; font-weight: 600; }}
+.panel {{
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1rem;
+  overflow-x: auto;
+}}
+.chart {{ width: 100%; height: auto; }}
+.bar {{ fill: var(--bar); }}
+.line {{ stroke: var(--accent); }}
+.dot {{ fill: var(--accent); }}
+.tick {{ fill: var(--muted); font-size: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }}
+table {{ width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.92rem; }}
+th, td {{ text-align: left; padding: 0.55rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: top; }}
+th {{ color: var(--muted); font-weight: 600; }}
+ul {{ padding-left: 1.2rem; }}
+li {{ margin: 0.35rem 0; }}
+.muted {{ color: var(--muted); }}
+.banner {{
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--accent);
+  background: rgba(15, 118, 110, 0.08);
+}}
+footer {{ margin-top: 2rem; color: var(--muted); font-size: 0.9rem; }}
+code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }}
+</style>
+</head>
+<body>
+<main>
+  <h1>Skill Audit</h1>
+  <p class="lede">本地只读观测看板 · 零观测 ≠ 真实零调用 · 缺日志视为未知</p>
+  <p class="banner">统计截止（UTC）：{escape_html(data['as_of_utc'])} · 窗口近 {escape_html(data['window_days'])} 天 ·
+  coverage_verified={escape_html(data['coverage_verified'])}</p>
+  <section class="stats" aria-label="Summary">
+    <div class="stat"><strong>{escape_html(data['skills_detected'])}</strong>找到 Skill</div>
+    <div class="stat"><strong>{escape_html(data['observed_calls'])}</strong>已记录调用</div>
+    <div class="stat"><strong>{escape_html(data['invalid_rows'])}</strong>无效日志行</div>
+    <div class="stat"><strong>{escape_html(data['unmatched_events'])}</strong>未匹配事件</div>
+  </section>
+  <h2>采集覆盖</h2>
+  <div class="grid">{"".join(executor_cards)}</div>
+  <h2>调用热度</h2>
+  <div class="panel">{_bar_chart_svg(skills)}</div>
+  <h2>跨次审计趋势</h2>
+  <div class="panel">{_trend_svg(trend_points)}</div>
+  <h2>Skill 清单</h2>
+  <div class="panel">
+    <table>
+      <thead><tr><th>Skill</th><th>已记录调用</th>{header_cells}<th>下一步</th></tr></thead>
+      <tbody>
+{table_body}
+      </tbody>
+    </table>
+  </div>
+  <h2>数据质量与使用边界</h2>
+  <ul>
+    <li>无效日志行：{escape_html(data['invalid_rows'])}；未匹配安装 Skill 的窗口内事件：{escape_html(data['unmatched_events'])}</li>
+    <li>同名 Skill 路径冲突：{duplicates}</li>
+    {encoding_row}
+    {limitations}
+  </ul>
+  <footer>
+    隐私提示：报告仅写在你显式指定的本地路径；分享前请检查 Skill 名称是否含私有信息。
+    本页不联网、不自动删除 Skill。
+  </footer>
+</main>
+</body>
+</html>
+"""
+
+
+def write_html_report(path: Path, content: str) -> None:
+    """Write the HTML dashboard only when the user explicitly requested a path."""
+    try:
+        path = path.expanduser()
+        if path.exists() and path.is_dir():
+            raise InputError("HTML 报告路径不能是目录")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    except InputError:
+        raise
+    except OSError as error:
+        raise InputError("无法写入 HTML 报告：权限或路径错误") from error
+
+
 def format_markdown(data: dict) -> str:
     executors = data["executors"]
     names = list(executors)
@@ -290,11 +568,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=30, metavar="N", help="观察窗口（默认 30 天）")
     parser.add_argument("--as-of", metavar="ISO8601", help="指定统计截止（测试或复盘用），默认 UTC 现在")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown", help="输出格式")
+    parser.add_argument(
+        "--html-report",
+        metavar="PATH",
+        help="显式写入本地 HTML 看板；省略则完全不写文件（默认只读）",
+    )
+    parser.add_argument(
+        "--html-history",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="可选：先前 JSON 审计快照，可重复；仅在写入 HTML 时用于趋势图",
+    )
     args = parser.parse_args(argv)
     if args.days <= 0:
         parser.error("--days 必须是正整数")
+    if args.html_history and not args.html_report:
+        parser.error("使用 --html-history 时必须同时提供 --html-report")
     try:
         data = audit(args)
+        history = load_html_history(args.html_history) if args.html_report else []
+        if args.html_report:
+            write_html_report(Path(args.html_report), format_html(data, history))
     except (InputError, ValueError) as error:
         print(f"审计输入错误：{error}", file=sys.stderr)
         return 2

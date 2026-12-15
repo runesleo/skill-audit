@@ -88,7 +88,7 @@ python3 cli/skill_audit.py --skills-root cli/examples/skills \
 
 ## Privacy and known limitations (v0.0.1)
 
-- This CLI reads only explicitly provided local Skill directory metadata and event files. It does **not** read or execute Skill bodies, write files, install hooks, connect to X or contact any service.
+- This CLI reads only explicitly provided local Skill directory metadata and event files. It does **not** read or execute Skill bodies, install hooks, connect to X or contact any service. The default run stays read-only; the only optional write is a local HTML dashboard when you pass `--html-report`.
 - Skill folder names can themselves be private. Review any report before sharing. All committed fixtures are synthetic.
 - Inventory is one Skill-directory level below each root; duplicate names across roots cannot be reliably attributed to distinct log events.
 - Only supplied log rows can be counted. Log files may be incomplete, missing or misformatted; the CLI never claims complete coverage. Rule–execution gaps, trigger conflicts and stale patterns still require the guided `SKILL.md` review.
@@ -116,7 +116,7 @@ The horizontal scanning logic (dead candidate detection, conflict diagnostics, e
 - [x] Offline, cross-executor event import (explicitly provided CSV, not automatic instrumentation)
 
 **Reporting**
-- [ ] HTML dashboard with trend visualization over time
+- [x] HTML dashboard with trend visualization over time (`--html-report`, optional `--html-history`)
 - [ ] Export to Obsidian Daily Note format
 - [ ] Slack / Discord webhook for scheduled audits
 
