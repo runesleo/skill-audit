@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added opt-in baseline diff via `--baseline` (read a local JSON snapshot) and `--write-baseline` (explicit write only). Reports added/removed Skills and observed-call deltas; omits the section when no baseline is supplied.
+
 ## v0.0.2 — 2026-12-01
 
 - Added explicit `--allow-partial-claude-log` support for malformed UTF-8 Claude TSV rows: keep valid observations and disclose encoding damage and partial coverage.

@@ -76,6 +76,36 @@ timestamp,executor,skill
 
 脚本只计数给定窗口内、能对应到所扫描 Skill 的事件；会统计未匹配事件、格式损坏行以及重复 Skill 目录名，帮助你识别采集缺口。**提供日志 ≠ 证明 Hook 连续运行**，因此报告里的 `coverage_verified` 始终是 `false`。
 
+## 相对上次基线的变化
+
+审计默认仍是只读的。若你想对照上一次结果，把**自己保存的**本地基线 JSON 显式传给 CLI：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+仅在你明确要求时才写入新快照（不会默认落盘）：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --write-baseline /tmp/skill-audit-baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+- 基线字段仅含 `schema_version`、`as_of_utc`、`window_days` 与各 Skill 的 `observed_calls`；不写入日志路径或 Skill 正文。
+- 未提供 `--baseline` 时不做对比，也不等于“已确认相对上期无变化”。
+- `--write-baseline` 是唯一会写文件的开关；省略它时 CLI 不创建、不修改任何文件。
+- 窗口天数不一致时会标记 `window_mismatch`，增减仅作参考。
+
 ## 看报告时别踩这 4 个坑
 
 1. **调用次数是观测值，不是全平台真实总数**。尤其不要把单个 Claude Hook 的计数当成 Codex 或其他 Agent 的总使用量。
@@ -87,7 +117,7 @@ timestamp,executor,skill
 
 ## 隐私与安全
 
-- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。
+- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。唯一可选写操作是显式的 `--write-baseline` 本地快照。
 - 默认将 Markdown 报告打印到终端，日志路径和原始日志行不会写入报告。
 - **Skill 目录名称本身可能是敏感信息**。分享输出前请亲自审查或只分享自己的结论，别直接公开私人报告。
 - 对不存在/不可读的显式日志报错并退出，不悄悄把不可读解释成零调用。
