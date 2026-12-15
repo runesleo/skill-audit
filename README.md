@@ -109,16 +109,37 @@ The horizontal scanning logic (dead candidate detection, conflict diagnostics, e
 
 ## Roadmap
 
+Help a maintainer find a broken reference and explain what changed in a configuration.
+
+### Now
+
+- [ ] Exercise a valid reference, a missing target and an unreadable path. Only the missing target should be reported as orphaned.
+- [ ] Use two known snapshots to check additions, removals and call counts. Comparing identical snapshots must yield no changes.
+
+Verify the same revision against these checks. Where a candidate already exists, test it before starting another implementation.
+
+### Next
+
+If trends help isolate a regression, compare the local HTML report with CLI output on the same fixture.
+
+### Later
+
+Defer other integrations until there is evidence of a real workflow gap.
+
+### Previous milestones and proposals
+
+Unscheduled ideas below need evidence of demand.
+
 **Detection**
-- [ ] Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory
-- [ ] Cross-machine audit — reconcile local Mac with remote VPS skill state
-- [ ] Baseline diff — highlight what changed since the last audit
+- Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory
+- Cross-machine audit — reconcile local Mac with remote VPS skill state
+- Baseline diff — highlight what changed since the last audit
 - [x] Offline, cross-executor event import (explicitly provided CSV, not automatic instrumentation)
 
 **Reporting**
-- [ ] HTML dashboard with trend visualization over time
-- [ ] Export to Obsidian Daily Note format
-- [ ] Slack / Discord webhook for scheduled audits
+- HTML dashboard with trend visualization over time
+- Export to Obsidian Daily Note format
+- Slack / Discord webhook for scheduled audits
 
 ## About the author
 
