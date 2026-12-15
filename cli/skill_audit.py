@@ -40,15 +40,15 @@ def parse_time(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def readable_file(value: str) -> Path:
+def readable_file(value: str, *, kind: str = "日志") -> Path:
     path = Path(value).expanduser()
     if not path.is_file():
-        raise InputError("无法读取指定日志：文件不存在或不是普通文件")
+        raise InputError(f"无法读取指定{kind}：文件不存在或不是普通文件")
     try:
         with path.open("r", encoding="utf-8-sig"):
             pass
     except (OSError, UnicodeError) as error:
-        raise InputError("无法读取指定日志：权限或编码错误") from error
+        raise InputError(f"无法读取指定{kind}：权限或编码错误") from error
     return path
 
 
@@ -327,7 +327,7 @@ def audit(args: argparse.Namespace) -> dict:
     }
     if args.baseline:
         # Compare only when an explicit previous snapshot path is supplied.
-        previous = load_baseline(readable_file(args.baseline))
+        previous = load_baseline(readable_file(args.baseline, kind="基线快照"))
         result["baseline_diff"] = diff_baseline(previous, result)
         result["limitations"].append(
             "基线对比仅覆盖显式提供的本地快照字段（Skill 名称与已记录调用）；未提供基线时不做该项检测。"

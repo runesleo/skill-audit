@@ -287,7 +287,7 @@ class SkillAuditCliTest(unittest.TestCase):
         self.add_skill("research")
         missing = self.invoke("--baseline", str(self.workspace / "missing-baseline.json"))
         self.assertEqual(missing.returncode, 2)
-        self.assertIn("无法读取", missing.stderr)
+        self.assertIn("无法读取指定基线快照", missing.stderr)
         self.assertEqual(missing.stdout, "")
 
         broken = self.workspace / "broken-baseline.json"
