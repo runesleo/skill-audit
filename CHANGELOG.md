@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added bounded, opt-in orphan reference detection via `--skill-ref` CSV (`kind,skill` with `hook|config` only). Reports hook/config Skill names missing from the scanned inventory; omits the section when no ref file is supplied.
 - Added opt-in local HTML dashboard via `--html-report PATH`, with optional `--html-history` JSON snapshots for a simple multi-run trend panel. Default audits remain read-only and still print Markdown/JSON to stdout.
 
 ## v0.0.2 — 2026-12-01

@@ -22,6 +22,10 @@ class InputError(Exception):
     """The user-provided source cannot be safely audited."""
 
 
+# Explicit hook/config reference kinds only — no free-form source crawling.
+ALLOWED_REF_KINDS = frozenset({"hook", "config"})
+
+
 def parse_time(value: str) -> datetime:
     cleaned = str(value).strip()
     try:
@@ -146,6 +150,45 @@ def assess(count: int, age_days: int | None, has_unknown: bool) -> str:
     return "零观测：核查漏记与必要性"
 
 
+def skill_refs(path: Path, invalid: Counter[str]) -> Iterator[tuple[str, str]]:
+    """Yield (kind, skill) from an explicit hook/config reference CSV.
+
+    Required columns: kind,skill. kind must be hook or config.
+    This never executes commands, expands paths, or reads Skill bodies.
+    """
+    try:
+        with path.open("r", newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            if reader.fieldnames is None or not {"kind", "skill"}.issubset(reader.fieldnames):
+                raise InputError("Skill 引用 CSV 需要 kind,skill 两列")
+            for row in reader:
+                kind = (row.get("kind") or "").strip().casefold()
+                skill = (row.get("skill") or "").strip()
+                if kind not in ALLOWED_REF_KINDS or not skill:
+                    invalid["rows"] += 1
+                    continue
+                yield kind, skill
+    except (OSError, UnicodeError, csv.Error) as error:
+        raise InputError("无法读取 Skill 引用 CSV：权限、编码或格式错误") from error
+
+
+def orphan_references(
+    inventory: dict[str, int | None],
+    refs: list[tuple[str, str]],
+) -> list[dict[str, str | int]]:
+    """Report hook/config Skill names absent from the scanned inventory."""
+    counts: Counter[tuple[str, str]] = Counter()
+    for kind, skill in refs:
+        if skill not in inventory:
+            counts[(kind, skill)] += 1
+    rows = [
+        {"kind": kind, "skill": skill, "occurrences": count}
+        for (kind, skill), count in counts.items()
+    ]
+    rows.sort(key=lambda entry: (str(entry["kind"]), str(entry["skill"]).casefold()))
+    return rows
+
+
 def audit(args: argparse.Namespace) -> dict:
     now = parse_time(args.as_of) if args.as_of else datetime.now(timezone.utc)
     start = now - timedelta(days=args.days)
@@ -154,7 +197,10 @@ def audit(args: argparse.Namespace) -> dict:
     executor_totals: Counter[str] = Counter()
     observed_executors: set[str] = set()
     invalid: Counter[str] = Counter()
+    invalid_refs: Counter[str] = Counter()
     unmatched = 0
+    collected_refs: list[tuple[str, str]] = []
+    skill_ref_paths = [readable_file(value) for value in args.skill_ref]
 
     logs: list[tuple[str, Path]] = []
     for value in args.claude_log:
@@ -174,6 +220,9 @@ def audit(args: argparse.Namespace) -> dict:
                 continue
             counts[(executor, skill)] += 1
             executor_totals[executor] += 1
+
+    for path in skill_ref_paths:
+        collected_refs.extend(skill_refs(path, invalid_refs))
 
     expected_executors = sorted(set(args.expect_executor) | observed_executors)
     unknown_executors = set(expected_executors) - observed_executors
@@ -201,6 +250,7 @@ def audit(args: argparse.Namespace) -> dict:
             "next_step": assess(total, inventory[name], bool(unknown_executors or partial_executors)),
         })
     rows.sort(key=lambda entry: (-entry["observed_calls"], entry["name"].casefold()))
+    orphans = orphan_references(inventory, collected_refs) if skill_ref_paths else None
     return {
         "as_of_utc": now.isoformat().replace("+00:00", "Z"),
         "window_days": args.days,
@@ -213,12 +263,25 @@ def audit(args: argparse.Namespace) -> dict:
         **({"invalid_encoding_rows": invalid["encoding_rows"]} if args.allow_partial_claude_log else {}),
         "unmatched_events": unmatched,
         "duplicate_skill_names": duplicates,
+        **(
+            {
+                "orphan_references": orphans,
+                "invalid_skill_ref_rows": invalid_refs["rows"],
+            }
+            if skill_ref_paths
+            else {}
+        ),
         "limitations": [
             "日志调用次数仅为已记录事件，不等于真实调用次数；缺日志更不等于零调用。",
             "日志存在也无法证明 Hook 在整个窗口持续运行。",
             *(
                 ["Claude 日志部分可读：编码损坏的行已整行跳过；计数仅为已记录的下限，不能据此判定低频或未使用。"]
                 if partial_executors else []
+            ),
+            *(
+                ["孤儿引用仅覆盖显式提供的 hook/config CSV；未提供引用文件时不做该项检测。"]
+                if skill_ref_paths
+                else []
             ),
             "Skill 的效果、漏触发及保留价值需要真实任务 A/B 对照，不能由调用量推断。",
             "低频安全防护 Skill 不能因为零观测就直接删除。",
@@ -538,6 +601,22 @@ def format_markdown(data: dict) -> str:
         values.extend("未知" if skill["by_executor"][name] is None else str(skill["by_executor"][name]) for name in names)
         values.append(skill["next_step"])
         lines.append("| " + " | ".join(escape_markdown(value) for value in values) + " |")
+    if "orphan_references" in data:
+        lines.extend(["", "## 孤儿引用（Hook / 配置）", ""])
+        orphans = data["orphan_references"]
+        if orphans:
+            for item in orphans:
+                lines.append(
+                    f"- {escape_markdown(str(item['kind']))} → "
+                    f"{escape_markdown(str(item['skill']))}"
+                    f"（{item['occurrences']}）"
+                )
+        else:
+            lines.append("- 未发现：已提供的 hook/config 引用均能对应到清单中的 Skill。")
+        lines.append(
+            f"- 无效 Skill 引用行：{data.get('invalid_skill_ref_rows', 0)}；"
+            "仅统计显式 CSV，不扫描未提供的配置文件。"
+        )
     lines.extend([
         "", "## 数据质量与使用边界", "",
         f"- 无效日志行：{data['invalid_rows']}；未匹配安装 Skill 的窗口内事件：{data['unmatched_events']}",
@@ -564,6 +643,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-partial-claude-log", action="store_true",
                         help="仅对 Claude TSV：跳过编码损坏行，明确标记不完整观测（默认严格报错）")
     parser.add_argument("--event-csv", action="append", default=[], metavar="PATH", help="跨执行器 CSV：timestamp,executor,skill")
+    parser.add_argument(
+        "--skill-ref",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Hook/配置对 Skill 的显式引用 CSV：kind,skill；kind 仅 hook|config；可重复",
+    )
     parser.add_argument("--expect-executor", action="append", default=[], metavar="NAME", help="本应覆盖的执行器，可重复；缺日志为未知")
     parser.add_argument("--days", type=int, default=30, metavar="N", help="观察窗口（默认 30 天）")
     parser.add_argument("--as-of", metavar="ISO8601", help="指定统计截止（测试或复盘用），默认 UTC 现在")

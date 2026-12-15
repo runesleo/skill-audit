@@ -92,6 +92,29 @@ timestamp,executor,skill
 
 脚本只计数给定窗口内、能对应到所扫描 Skill 的事件；会统计未匹配事件、格式损坏行以及重复 Skill 目录名，帮助你识别采集缺口。**提供日志 ≠ 证明 Hook 连续运行**，因此报告里的 `coverage_verified` 始终是 `false`。
 
+## 孤儿引用（Hook / 配置）
+
+当 Hook 或配置仍指向已删除/未安装的 Skill 时，可把**已整理好的引用清单**显式传给 CLI（不做全盘配置扫描、不执行命令）：
+
+```csv
+kind,skill
+hook,research
+hook,retired-responder
+config,incident-response
+```
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --skill-ref examples/skill-refs.csv \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+- `kind` 仅接受 `hook` 或 `config`（大小写不敏感）；其他取值记入无效行。
+- `skill` 为安装目录名，需能对应到 `--skills-root` 下的 Skill。
+- 仅当提供了 `--skill-ref` 时才输出 `orphan_references`；未提供不等于“已确认无孤儿引用”。
+- 报告只列缺失目标，不自动改 Hook/配置，也不据此删除 Skill。
+
 ## 看报告时别踩这 4 个坑
 
 1. **调用次数是观测值，不是全平台真实总数**。尤其不要把单个 Claude Hook 的计数当成 Codex 或其他 Agent 的总使用量。

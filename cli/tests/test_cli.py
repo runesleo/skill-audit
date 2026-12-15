@@ -218,6 +218,72 @@ class SkillAuditCliTest(unittest.TestCase):
         self.assertEqual(data["skills_detected"], 1)
         self.assertEqual(data["skills"][0]["name"], "linked-tool")
 
+    def test_orphan_skill_refs_report_missing_hook_and_config_targets(self) -> None:
+        """Hook/config refs to absent Skills are listed; present refs are not orphans."""
+        self.add_skill("research")
+        self.add_skill("incident-response")
+        refs = self.workspace / "skill-refs.csv"
+        with refs.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["kind", "skill"])
+            writer.writerow(["hook", "research"])
+            writer.writerow(["hook", "retired-responder"])
+            writer.writerow(["hook", "retired-responder"])
+            writer.writerow(["config", "incident-response"])
+            writer.writerow(["config", "gone-helper"])
+            writer.writerow(["rule", "research"])
+            writer.writerow(["hook", ""])
+            writer.writerow(["", "mystery"])
+
+        result = self.invoke("--skill-ref", str(refs), "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        orphans = {(item["kind"], item["skill"]): item["occurrences"] for item in data["orphan_references"]}
+        self.assertEqual(orphans, {("hook", "retired-responder"): 2, ("config", "gone-helper"): 1})
+        self.assertEqual(data["invalid_skill_ref_rows"], 3)
+        self.assertNotIn("safe_to_delete", json.dumps(data))
+
+        markdown = self.invoke("--skill-ref", str(refs))
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertIn("孤儿引用", markdown.stdout)
+        self.assertIn("hook → retired-responder（2）", markdown.stdout)
+        self.assertIn("config → gone-helper（1）", markdown.stdout)
+        self.assertNotIn(str(self.workspace), markdown.stdout)
+        self.assertNotIn("skill-refs.csv", markdown.stdout)
+
+    def test_without_skill_ref_orphan_detection_is_not_claimed(self) -> None:
+        """Omitting --skill-ref must not imply zero orphan references were verified."""
+        self.add_skill("research")
+        result = self.invoke("--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertNotIn("orphan_references", data)
+        self.assertNotIn("invalid_skill_ref_rows", data)
+        markdown = self.invoke()
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertNotIn("孤儿引用", markdown.stdout)
+
+    def test_skill_ref_file_missing_fails_closed(self) -> None:
+        self.add_skill("research")
+        result = self.invoke("--skill-ref", str(self.workspace / "missing-refs.csv"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("无法读取", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_all_present_skill_refs_yield_empty_orphan_list(self) -> None:
+        self.add_skill("research")
+        refs = self.workspace / "clean-refs.csv"
+        with refs.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["kind", "skill"])
+            writer.writerow(["HOOK", "research"])
+            writer.writerow(["Config", "research"])
+        result = self.invoke("--skill-ref", str(refs), "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["orphan_references"], [])
+        self.assertEqual(data["invalid_skill_ref_rows"], 0)
+
     def test_default_audit_does_not_write_html_unless_requested(self) -> None:
         """Omitting --html-report keeps the CLI read-only with respect to local files."""
         self.add_skill("research")

@@ -15,6 +15,7 @@ Formerly the `claude-skill-audit` repository; renamed on 2026-11-27. Existing lo
 - **Zero-observation review** — potential unused Skills, checked against hook bindings and rule references before any decision
 - **Rule–execution gap** — mandatory Skill triggers with no supporting execution evidence; these are **investigation candidates**, not proven failures
 - **Conflict diagnostics** — overlapping trigger wording and obsolete patterns for human review
+- **Orphan references** — explicit hook/config Skill names that are absent from the scanned Skill directory (`--skill-ref`; only when you supply the CSV)
 - **Cross-executor companion CLI** — local, offline counts for Claude and other event sources, with explicit `unknown` coverage and a Skill ON/OFF comparison template
 
 Nothing is installed, deleted, moved, or reconfigured by the CLI. No automated cleanup is performed. The AI-guided `SKILL.md` process also defaults to read-only review; any changes require your approval.
@@ -110,7 +111,7 @@ The horizontal scanning logic (dead candidate detection, conflict diagnostics, e
 ## Roadmap
 
 **Detection**
-- [ ] Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory
+- [x] Orphan reference detection — hook/config CSV references a Skill that no longer exists in the configured Skill directory (`--skill-ref`)
 - [ ] Cross-machine audit — reconcile local Mac with remote VPS skill state
 - [ ] Baseline diff — highlight what changed since the last audit
 - [x] Offline, cross-executor event import (explicitly provided CSV, not automatic instrumentation)
