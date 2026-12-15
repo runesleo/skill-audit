@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added bounded, opt-in orphan reference detection via `--skill-ref` CSV (`kind,skill` with `hook|config` only). Reports hook/config Skill names missing from the scanned inventory; omits the section when no ref file is supplied.
+
 ## v0.0.2 — 2026-12-01
 
 - Added explicit `--allow-partial-claude-log` support for malformed UTF-8 Claude TSV rows: keep valid observations and disclose encoding damage and partial coverage.
