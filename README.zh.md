@@ -86,7 +86,9 @@ python3 cli/skill_audit.py \
 
 ## 后续方向
 
-- 识别 Hook 引用却不存在的 Skill、基础清单差异、跨机器一致性。
+- 孤儿引用检测已支持：`--skill-ref` 显式 hook/config CSV。
+- 基线对比已支持：`--baseline` 对照本地快照，`--write-baseline` 仅在显式要求时写入。
+- 跨机器一致性仍待做。
 - 在不放宽隐私边界的前提下改善已有日志的时间覆盖与来源验证。
 - 本地 HTML 看板已可通过 CLI 的 `--html-report`（可选 `--html-history`）生成；默认审计仍只读，不为追求功能数量扩张复杂度。
 

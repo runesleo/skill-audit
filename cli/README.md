@@ -115,6 +115,36 @@ python3 skill_audit.py \
 - 仅当提供了 `--skill-ref` 时才输出 `orphan_references`；未提供不等于“已确认无孤儿引用”。
 - 报告只列缺失目标，不自动改 Hook/配置，也不据此删除 Skill。
 
+## 相对上次基线的变化
+
+审计默认仍是只读的。若你想对照上一次结果，把**自己保存的**本地基线 JSON 显式传给 CLI：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+仅在你明确要求时才写入新快照（不会默认落盘）：
+
+```bash
+python3 skill_audit.py \
+  --skills-root examples/skills \
+  --claude-log examples/claude.log \
+  --event-csv examples/events.csv \
+  --baseline examples/baseline.json \
+  --write-baseline /tmp/skill-audit-baseline.json \
+  --as-of 2026-11-12T00:00:00Z
+```
+
+- 基线字段仅含 `schema_version`、`as_of_utc`、`window_days` 与各 Skill 的 `observed_calls`；不写入日志路径或 Skill 正文。
+- 未提供 `--baseline` 时不做对比，也不等于“已确认相对上期无变化”。
+- 可选写文件的开关是 `--write-baseline`（基线快照）与 `--html-report`（HTML 看板）；省略它们时 CLI 不创建、不修改任何文件。
+- 窗口天数不一致时会标记 `window_mismatch`，增减仅作参考。
+
 ## 看报告时别踩这 4 个坑
 
 1. **调用次数是观测值，不是全平台真实总数**。尤其不要把单个 Claude Hook 的计数当成 Codex 或其他 Agent 的总使用量。
@@ -126,8 +156,8 @@ python3 skill_audit.py \
 
 ## 隐私与安全
 
-- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。
-- 默认将 Markdown 报告打印到终端且**不写任何文件**；仅在传入 `--html-report` 时写入本地 HTML 看板。日志路径和原始日志行不会写入报告。
+- 仅读取用户明确指定的目录和日志；**不会读取 `SKILL.md` 的正文、执行其中的命令、修改/删除 Skill、联网或上传任何数据**。可选写操作仅限显式的 `--write-baseline` 本地快照与 `--html-report` HTML 看板。
+- 默认将 Markdown 报告打印到终端且**不写任何文件**；日志路径和原始日志行不会写入报告。
 - **Skill 目录名称本身可能是敏感信息**。分享输出前请亲自审查或只分享自己的结论，别直接公开私人报告。
 - 对不存在/不可读的显式日志报错并退出，不悄悄把不可读解释成零调用。
 - `SKILL.md` 文件年龄如果操作系统可提供文件创建时间，会作为参考；否则返回未知。文件创建时间也不等于 Skill 实际安装日期。
