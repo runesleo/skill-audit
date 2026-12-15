@@ -218,6 +218,159 @@ class SkillAuditCliTest(unittest.TestCase):
         self.assertEqual(data["skills_detected"], 1)
         self.assertEqual(data["skills"][0]["name"], "linked-tool")
 
+    def _write_baseline(self, path: Path, skills: list[tuple[str, int]], *,
+                        as_of: str = "2026-10-12T00:00:00Z", window_days: int = 30) -> None:
+        payload = {
+            "schema_version": 1,
+            "as_of_utc": as_of,
+            "window_days": window_days,
+            "skills": [{"name": name, "observed_calls": calls} for name, calls in skills],
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def test_baseline_diff_highlights_added_removed_and_call_deltas(self) -> None:
+        """An explicit baseline must surface inventory and observed-call changes."""
+        self.add_skill("research")
+        self.add_skill("writer")
+        claude = self.workspace / "claude.log"
+        claude.write_text(
+            f"{epoch(10)}\tSkill\tresearch\n"
+            f"{epoch(11)}\tSkill\tresearch\n"
+            f"{epoch(11)}\tSkill\twriter\n",
+            encoding="utf-8",
+        )
+        baseline = self.workspace / "baseline.json"
+        self._write_baseline(baseline, [
+            ("research", 1),
+            ("retired-helper", 2),
+        ])
+
+        result = self.invoke(
+            "--claude-log", str(claude),
+            "--baseline", str(baseline),
+            "--format", "json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        diff = data["baseline_diff"]
+        self.assertEqual(diff["added_skills"], ["writer"])
+        self.assertEqual(diff["removed_skills"], ["retired-helper"])
+        self.assertEqual(
+            diff["call_deltas"],
+            [{"name": "research", "previous": 1, "current": 2, "delta": 1}],
+        )
+        self.assertEqual(diff["unchanged_skills"], 0)
+        self.assertFalse(diff["window_mismatch"])
+        self.assertNotIn("safe_to_delete", json.dumps(data))
+
+        markdown = self.invoke("--claude-log", str(claude), "--baseline", str(baseline))
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertIn("相对上次基线的变化", markdown.stdout)
+        self.assertIn("新增 Skill：writer", markdown.stdout)
+        self.assertIn("清单中已不存在：retired-helper", markdown.stdout)
+        self.assertIn("research：1 → 2（+1）", markdown.stdout)
+        self.assertNotIn(str(self.workspace), markdown.stdout)
+        self.assertNotIn("baseline.json", markdown.stdout)
+
+    def test_without_baseline_diff_is_not_claimed(self) -> None:
+        """Omitting --baseline must not imply zero drift was verified."""
+        self.add_skill("research")
+        result = self.invoke("--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertNotIn("baseline_diff", data)
+        markdown = self.invoke()
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
+        self.assertNotIn("相对上次基线的变化", markdown.stdout)
+
+    def test_missing_or_invalid_baseline_fails_closed(self) -> None:
+        self.add_skill("research")
+        missing = self.invoke("--baseline", str(self.workspace / "missing-baseline.json"))
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("无法读取指定基线快照", missing.stderr)
+        self.assertEqual(missing.stdout, "")
+
+        broken = self.workspace / "broken-baseline.json"
+        broken.write_text('{"schema_version": 1, "skills": "nope"}\n', encoding="utf-8")
+        invalid = self.invoke("--baseline", str(broken), "--format", "json")
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("基线快照", invalid.stderr)
+        self.assertEqual(invalid.stdout, "")
+
+    def test_write_baseline_is_opt_in_and_keeps_audit_inputs_untouched(self) -> None:
+        """Default runs stay read-only; --write-baseline only creates the asked snapshot."""
+        self.add_skill("research")
+        claude = self.workspace / "claude.log"
+        payload = f"{epoch(10)}\tSkill\tresearch\n".encode()
+        claude.write_bytes(payload)
+        skill_body = (self.skills_root / "research" / "SKILL.md").read_bytes()
+        out = self.workspace / "saved-baseline.json"
+
+        plain = self.invoke("--claude-log", str(claude), "--format", "json")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertFalse(out.exists())
+
+        written = self.invoke(
+            "--claude-log", str(claude),
+            "--write-baseline", str(out),
+            "--format", "json",
+        )
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertTrue(out.is_file())
+        snapshot = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(snapshot["schema_version"], 1)
+        self.assertEqual(snapshot["as_of_utc"], AS_OF)
+        self.assertEqual(snapshot["window_days"], 30)
+        self.assertEqual(snapshot["skills"], [{"name": "research", "observed_calls": 1}])
+        self.assertEqual(claude.read_bytes(), payload)
+        self.assertEqual((self.skills_root / "research" / "SKILL.md").read_bytes(), skill_body)
+
+    def test_compare_then_write_same_baseline_path(self) -> None:
+        """Reading a baseline then rewriting it must use the previous snapshot for diff."""
+        self.add_skill("research")
+        claude = self.workspace / "claude.log"
+        claude.write_text(f"{epoch(10)}\tSkill\tresearch\n", encoding="utf-8")
+        baseline = self.workspace / "rolling-baseline.json"
+        self._write_baseline(baseline, [("research", 0), ("gone", 1)], window_days=7)
+
+        result = self.invoke(
+            "--claude-log", str(claude),
+            "--baseline", str(baseline),
+            "--write-baseline", str(baseline),
+            "--format", "json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(data["baseline_diff"]["window_mismatch"])
+        self.assertEqual(data["baseline_diff"]["removed_skills"], ["gone"])
+        self.assertEqual(
+            data["baseline_diff"]["call_deltas"],
+            [{"name": "research", "previous": 0, "current": 1, "delta": 1}],
+        )
+        saved = json.loads(baseline.read_text(encoding="utf-8"))
+        self.assertEqual(saved["skills"], [{"name": "research", "observed_calls": 1}])
+        self.assertEqual(saved["window_days"], 30)
+
+    def test_identical_baseline_reports_no_material_changes(self) -> None:
+        self.add_skill("research")
+        claude = self.workspace / "claude.log"
+        claude.write_text(f"{epoch(10)}\tSkill\tresearch\n", encoding="utf-8")
+        baseline = self.workspace / "same.json"
+        self._write_baseline(baseline, [("research", 1)], as_of=AS_OF)
+        result = self.invoke(
+            "--claude-log", str(claude),
+            "--baseline", str(baseline),
+            "--format", "json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        diff = json.loads(result.stdout)["baseline_diff"]
+        self.assertEqual(diff["added_skills"], [])
+        self.assertEqual(diff["removed_skills"], [])
+        self.assertEqual(diff["call_deltas"], [])
+        self.assertEqual(diff["unchanged_skills"], 1)
+        markdown = self.invoke("--claude-log", str(claude), "--baseline", str(baseline))
+        self.assertIn("均无变化", markdown.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

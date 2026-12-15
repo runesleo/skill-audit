@@ -21,6 +21,10 @@ class InputError(Exception):
     """The user-provided source cannot be safely audited."""
 
 
+# Local baseline snapshots are opt-in JSON only — never written unless asked.
+BASELINE_SCHEMA_VERSION = 1
+
+
 def parse_time(value: str) -> datetime:
     cleaned = str(value).strip()
     try:
@@ -36,15 +40,15 @@ def parse_time(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def readable_file(value: str) -> Path:
+def readable_file(value: str, *, kind: str = "日志") -> Path:
     path = Path(value).expanduser()
     if not path.is_file():
-        raise InputError("无法读取指定日志：文件不存在或不是普通文件")
+        raise InputError(f"无法读取指定{kind}：文件不存在或不是普通文件")
     try:
         with path.open("r", encoding="utf-8-sig"):
             pass
     except (OSError, UnicodeError) as error:
-        raise InputError("无法读取指定日志：权限或编码错误") from error
+        raise InputError(f"无法读取指定{kind}：权限或编码错误") from error
     return path
 
 
@@ -145,6 +149,104 @@ def assess(count: int, age_days: int | None, has_unknown: bool) -> str:
     return "零观测：核查漏记与必要性"
 
 
+def snapshot_from_audit(data: dict) -> dict:
+    """Build a comparable local baseline from the current audit result."""
+    return {
+        "schema_version": BASELINE_SCHEMA_VERSION,
+        "as_of_utc": data["as_of_utc"],
+        "window_days": data["window_days"],
+        "skills": [
+            {"name": skill["name"], "observed_calls": skill["observed_calls"]}
+            for skill in data["skills"]
+        ],
+    }
+
+
+def load_baseline(path: Path) -> dict:
+    """Load a previously saved baseline snapshot. Fail closed on bad input."""
+    try:
+        with path.open("r", encoding="utf-8-sig") as handle:
+            payload = json.load(handle)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise InputError("无法读取基线快照：权限、编码或 JSON 错误") from error
+    if not isinstance(payload, dict):
+        raise InputError("基线快照格式无效：根对象必须是 JSON object")
+    if payload.get("schema_version") != BASELINE_SCHEMA_VERSION:
+        raise InputError("基线快照 schema_version 不受支持")
+    if not isinstance(payload.get("as_of_utc"), str) or not payload["as_of_utc"].strip():
+        raise InputError("基线快照缺少 as_of_utc")
+    if not isinstance(payload.get("window_days"), int) or payload["window_days"] <= 0:
+        raise InputError("基线快照 window_days 必须是正整数")
+    skills = payload.get("skills")
+    if not isinstance(skills, list):
+        raise InputError("基线快照缺少 skills 列表")
+    normalized: dict[str, int] = {}
+    for entry in skills:
+        if not isinstance(entry, dict):
+            raise InputError("基线快照 skills 项格式无效")
+        name = entry.get("name")
+        calls = entry.get("observed_calls")
+        if not isinstance(name, str) or not name.strip():
+            raise InputError("基线快照 Skill 名称无效")
+        if not isinstance(calls, int) or calls < 0:
+            raise InputError("基线快照 observed_calls 必须是非负整数")
+        if name in normalized:
+            raise InputError("基线快照含重复 Skill 名称")
+        normalized[name] = calls
+    return {
+        "schema_version": BASELINE_SCHEMA_VERSION,
+        "as_of_utc": payload["as_of_utc"].strip(),
+        "window_days": payload["window_days"],
+        "skills": normalized,
+    }
+
+
+def diff_baseline(previous: dict, current: dict) -> dict:
+    """Highlight inventory and call-count changes since the saved baseline."""
+    previous_skills: dict[str, int] = previous["skills"]
+    current_skills = {skill["name"]: skill["observed_calls"] for skill in current["skills"]}
+    added = sorted(set(current_skills) - set(previous_skills), key=str.casefold)
+    removed = sorted(set(previous_skills) - set(current_skills), key=str.casefold)
+    shared = set(previous_skills) & set(current_skills)
+    call_deltas = []
+    unchanged = 0
+    for name in sorted(shared, key=str.casefold):
+        before = previous_skills[name]
+        after = current_skills[name]
+        if before == after:
+            unchanged += 1
+            continue
+        call_deltas.append({
+            "name": name,
+            "previous": before,
+            "current": after,
+            "delta": after - before,
+        })
+    return {
+        "baseline_as_of_utc": previous["as_of_utc"],
+        "baseline_window_days": previous["window_days"],
+        "window_mismatch": previous["window_days"] != current["window_days"],
+        "added_skills": added,
+        "removed_skills": removed,
+        "call_deltas": call_deltas,
+        "unchanged_skills": unchanged,
+    }
+
+
+def write_baseline(path: Path, snapshot: dict) -> None:
+    """Write a local baseline snapshot only when the user explicitly asked."""
+    path = path.expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(snapshot, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        temporary.replace(path)
+    except OSError as error:
+        raise InputError("无法写入基线快照：权限或路径错误") from error
+
+
 def audit(args: argparse.Namespace) -> dict:
     now = parse_time(args.as_of) if args.as_of else datetime.now(timezone.utc)
     start = now - timedelta(days=args.days)
@@ -200,7 +302,7 @@ def audit(args: argparse.Namespace) -> dict:
             "next_step": assess(total, inventory[name], bool(unknown_executors or partial_executors)),
         })
     rows.sort(key=lambda entry: (-entry["observed_calls"], entry["name"].casefold()))
-    return {
+    result = {
         "as_of_utc": now.isoformat().replace("+00:00", "Z"),
         "window_days": args.days,
         "skills_detected": len(rows),
@@ -223,6 +325,18 @@ def audit(args: argparse.Namespace) -> dict:
             "低频安全防护 Skill 不能因为零观测就直接删除。",
         ],
     }
+    if args.baseline:
+        # Compare only when an explicit previous snapshot path is supplied.
+        previous = load_baseline(readable_file(args.baseline, kind="基线快照"))
+        result["baseline_diff"] = diff_baseline(previous, result)
+        result["limitations"].append(
+            "基线对比仅覆盖显式提供的本地快照字段（Skill 名称与已记录调用）；未提供基线时不做该项检测。"
+        )
+        if result["baseline_diff"]["window_mismatch"]:
+            result["limitations"].append(
+                "基线窗口天数与本次不一致：调用增减仅作参考，不能直接当作同口径趋势。"
+            )
+    return result
 
 
 def escape_markdown(value: str) -> str:
@@ -260,6 +374,38 @@ def format_markdown(data: dict) -> str:
         values.extend("未知" if skill["by_executor"][name] is None else str(skill["by_executor"][name]) for name in names)
         values.append(skill["next_step"])
         lines.append("| " + " | ".join(escape_markdown(value) for value in values) + " |")
+    if "baseline_diff" in data:
+        diff = data["baseline_diff"]
+        lines.extend([
+            "",
+            "## 相对上次基线的变化",
+            "",
+            f"- 基线截止（UTC）：{escape_markdown(diff['baseline_as_of_utc'])}；"
+            f"基线窗口：{diff['baseline_window_days']} 天"
+            + ("（与本次窗口不一致）" if diff["window_mismatch"] else ""),
+        ])
+        if diff["added_skills"]:
+            lines.append(
+                "- 新增 Skill："
+                + "、".join(escape_markdown(name) for name in diff["added_skills"])
+            )
+        if diff["removed_skills"]:
+            lines.append(
+                "- 清单中已不存在："
+                + "、".join(escape_markdown(name) for name in diff["removed_skills"])
+            )
+        if diff["call_deltas"]:
+            lines.append("- 已记录调用变化：")
+            for item in diff["call_deltas"]:
+                sign = "+" if item["delta"] > 0 else ""
+                lines.append(
+                    f"  - {escape_markdown(item['name'])}："
+                    f"{item['previous']} → {item['current']}（{sign}{item['delta']}）"
+                )
+        if not diff["added_skills"] and not diff["removed_skills"] and not diff["call_deltas"]:
+            lines.append("- 相对该基线：Skill 清单与已记录调用均无变化。")
+        lines.append(f"- 未变化 Skill 数：{diff['unchanged_skills']}")
+        lines.append("- 对比仅针对显式基线快照；不会自动写回，除非另行指定 `--write-baseline`。")
     lines.extend([
         "", "## 数据质量与使用边界", "",
         f"- 无效日志行：{data['invalid_rows']}；未匹配安装 Skill 的窗口内事件：{data['unmatched_events']}",
@@ -289,6 +435,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expect-executor", action="append", default=[], metavar="NAME", help="本应覆盖的执行器，可重复；缺日志为未知")
     parser.add_argument("--days", type=int, default=30, metavar="N", help="观察窗口（默认 30 天）")
     parser.add_argument("--as-of", metavar="ISO8601", help="指定统计截止（测试或复盘用），默认 UTC 现在")
+    parser.add_argument(
+        "--baseline",
+        metavar="PATH",
+        help="对比上次本地基线快照（JSON）；未提供则不做基线对比",
+    )
+    parser.add_argument(
+        "--write-baseline",
+        metavar="PATH",
+        help="显式写入本次本地基线快照；默认不写任何文件",
+    )
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown", help="输出格式")
     args = parser.parse_args(argv)
     if args.days <= 0:
@@ -302,6 +458,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
         print(format_markdown(data))
+    if args.write_baseline:
+        try:
+            write_baseline(Path(args.write_baseline), snapshot_from_audit(data))
+        except InputError as error:
+            print(f"审计输入错误：{error}", file=sys.stderr)
+            return 2
     return 0
 
 
