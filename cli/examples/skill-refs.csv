@@ -1,0 +1,5 @@
+kind,skill
+hook,research
+hook,retired-responder
+config,incident-response
+config,gone-helper
