@@ -15,6 +15,7 @@ Formerly the `claude-skill-audit` repository; renamed on 2026-11-27. Existing lo
 - **Zero-observation review** — potential unused Skills, checked against hook bindings and rule references before any decision
 - **Rule–execution gap** — mandatory Skill triggers with no supporting execution evidence; these are **investigation candidates**, not proven failures
 - **Conflict diagnostics** — overlapping trigger wording and obsolete patterns for human review
+- **Orphan references** — explicit hook/config Skill names that are absent from the scanned Skill directory (`--skill-ref`; only when you supply the CSV)
 - **Cross-executor companion CLI** — local, offline counts for Claude and other event sources, with explicit `unknown` coverage and a Skill ON/OFF comparison template
 
 Nothing is installed, deleted, moved, or reconfigured by the CLI. No automated cleanup is performed. The AI-guided `SKILL.md` process also defaults to read-only review; any changes require your approval.
@@ -113,7 +114,7 @@ Help a maintainer find a broken reference and explain what changed in a configur
 
 ### Now
 
-- [ ] Exercise a valid reference, a missing target and an unreadable path. Only the missing target should be reported as orphaned.
+- [x] Exercise a valid reference, a missing target and an unreadable path. Only the missing target should be reported as orphaned (`--skill-ref`; fail closed if the path cannot be read).
 - [ ] Use two known snapshots to check additions, removals and call counts. Comparing identical snapshots must yield no changes.
 
 Verify the same revision against these checks. Where a candidate already exists, test it before starting another implementation.
@@ -131,7 +132,7 @@ Defer other integrations until there is evidence of a real workflow gap.
 Unscheduled ideas below need evidence of demand.
 
 **Detection**
-- Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory
+- Orphan reference detection — hook references a Skill that no longer exists in the configured Skill directory (covered by the current `--skill-ref` milestone above)
 - Cross-machine audit — reconcile local Mac with remote VPS skill state
 - Baseline diff — highlight what changed since the last audit
 - [x] Offline, cross-executor event import (explicitly provided CSV, not automatic instrumentation)
